@@ -1,4 +1,4 @@
-FROM php:8.4-fpm-alpine
+FROM php:8.4-fpm-alpine AS base
 
 RUN apk add --no-cache \
     bash \
@@ -34,6 +34,8 @@ COPY docker/php/www.conf /usr/local/etc/php-fpm.d/zz-docker.conf
 COPY docker/php/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
+FROM base AS app
+
 COPY . .
 
 RUN composer install --no-dev --optimize-autoloader --no-interaction \
@@ -41,3 +43,11 @@ RUN composer install --no-dev --optimize-autoloader --no-interaction \
 
 ENTRYPOINT ["entrypoint.sh"]
 CMD ["php-fpm", "-F"]
+
+FROM base AS test
+
+COPY . .
+
+RUN composer install --no-interaction --prefer-dist
+
+CMD ["php", "artisan", "test"]

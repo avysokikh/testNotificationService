@@ -1,58 +1,175 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Notification Service
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Laravel API for bulk SMS/Email notifications with RabbitMQ priority queues, PostgreSQL status storage, and Redis-backed idempotency.
 
-## About Laravel
-
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
-
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
-
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
-
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
-
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+## Quick start
 
 ```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+docker compose up -d --build
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+| Service | URL |
+|---------|-----|
+| API | http://localhost:8080/api/health |
+| OpenAPI (Scramble) | http://localhost:8080/docs/api |
+| RabbitMQ UI | http://localhost:15672 (`guest` / `guest`) |
 
-## Contributing
+Run migrations (automatic on `app` container start via entrypoint):
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+```bash
+docker compose exec app php artisan migrate
+```
 
-## Code of Conduct
+## Architecture
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+### Why RabbitMQ (not Kafka)
 
-## Security Vulnerabilities
+RabbitMQ fits a **work-queue** delivery model: accept job → worker sends → update status. Built-in priority queues, dead-letter exchanges, and mature Laravel integration (`vladimir-yuldashev/laravel-queue-rabbitmq`). Kafka is better for event streaming and replay at scale; it adds operational overhead without benefit for this use case.
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+### RabbitMQ topology (Option C: exchange + routing)
 
-## License
+```mermaid
+flowchart LR
+    API[Laravel API] --> EX[notifications.exchange]
+    EX --> QC[notification.critical]
+    EX --> QM[notification.marketing]
+    QC -->|DLX| DLX[notifications.dlx]
+    QM -->|DLX| DLX
+    DLX --> QF[notification.failed]
+    QC --> WC[worker-critical]
+    QM --> WM[worker-marketing]
+    P[Mock provider] -->|webhook| API
+```
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+| Queue | Worker | Purpose |
+|-------|--------|---------|
+| `notification.critical` | `worker-critical` | OTP, urgent SMS |
+| `notification.marketing` | `worker-marketing` | Campaigns |
+| `notification.failed` | `worker-failed` | DLQ after max retries |
+
+Bootstrap topology: `php artisan rabbitmq:setup-topology` (runs on container start).
+
+### Status lifecycle
+
+`queued` → `sent` → `delivered` | `rejected`
+
+| Status | Meaning |
+|--------|---------|
+| `queued` | Accepted, waiting for consumer |
+| `sent` | Handed to mock provider |
+| `delivered` | Confirmed (SMS: immediate mock; email: webhook) |
+| `rejected` | Permanent failure or retries exhausted |
+
+### Idempotency & exactly-once semantics
+
+1. **API**: optional `Idempotency-Key` header → Redis lock + unique `notification_batches.idempotency_key`
+2. **DB**: unique `(batch_id, subscriber_id)` — one notification per subscriber per batch
+3. **Worker**: skips if status is already `sent` / `delivered` / `rejected`
+
+Duplicate bulk request with same key → `200 OK` with existing `batch_id`, no new jobs.
+
+## API
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/health` | Health check |
+| `POST` | `/api/v1/notifications/bulk` | Bulk send |
+| `GET` | `/api/v1/subscribers/{subscriber}/notifications` | Subscriber history + status (`subscriber` = phone or email) |
+| `POST` | `/api/v1/webhooks/provider` | Provider delivery report |
+
+### Bulk send
+
+```json
+POST /api/v1/notifications/bulk
+Idempotency-Key: optional-unique-key
+
+{
+  "channel": "sms",
+  "priority": "critical",
+  "message": "Your code: 1234",
+  "subscriber_ids": ["+79001234567", "+79007654321"]
+}
+```
+
+`subscriber_ids` must match the channel: **E.164 phone numbers** for `sms`, **email addresses** for `email`.
+
+### Provider webhook
+
+```json
+POST /api/v1/webhooks/provider
+X-Webhook-Token: <WEBHOOK_TOKEN>   // if configured
+
+{
+  "provider_message_id": "email-...",
+  "status": "delivered"
+}
+```
+
+Mock message markers (for testing):
+
+| Marker | Effect |
+|--------|--------|
+| `[TRANSIENT_FAIL]` | Retry with backoff |
+| `[TRANSIENT_FAIL_ONCE]` | Fail once, succeed on retry (integration tests) |
+| `[PERMANENT_FAIL]` | Immediate `rejected` |
+| `[WEBHOOK_REJECT]` | Async webhook reports `rejected` (email) |
+
+## API testing
+
+- **OpenAPI**: http://localhost:8080/docs/api
+- **Postman**: import [`postman/Collection.json`](postman/Collection.json)
+
+## Running tests
+
+### Unit & feature (SQLite, fast)
+
+```bash
+make test
+# or
+docker compose --profile test run --rm --build test
+# or
+composer test
+```
+
+### Integration (PostgreSQL + RabbitMQ + Redis)
+
+```bash
+make test-integration
+# or
+./scripts/test-integration.sh
+```
+
+Covers: bulk → RabbitMQ consumer → `delivered`, email → `sent` → webhook → `delivered`, subscriber history, idempotency, priority isolation, transient retry, permanent reject, webhook reject.
+
+### CI
+
+GitHub Actions runs unit/feature tests on every push/PR. Integration tests can be run locally or in CI with service containers.
+
+## Test suites
+
+| Suite | Command | Database | Queue |
+|-------|---------|----------|-------|
+| Unit + Feature | `php artisan test` | SQLite in-memory | sync |
+| Integration | `php artisan test --configuration=phpunit.integration.xml` | PostgreSQL | RabbitMQ |
+
+## Environment variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `MOCK_SMS_IMMEDIATE_DELIVERY` | `true` | SMS mock marks `delivered` immediately |
+| `MOCK_EMAIL_WEBHOOK_DELAY_SECONDS` | `2` | Delay before mock email webhook job |
+| `WEBHOOK_TOKEN` | empty | Optional `X-Webhook-Token` for webhook endpoint |
+
+## Project layout
+
+```
+app/
+  Http/Controllers/Api/V1/     # API endpoints
+  Jobs/                        # SendNotificationJob, SimulateProviderWebhookJob
+  Services/Notification/       # Bulk send, consumers, webhook, idempotency
+  Enums/                       # Channel, priority, status
+tests/
+  Feature/                     # API + job tests (SQLite)
+  Feature/Integration/         # Full chain tests (Postgres + RabbitMQ)
+docker-compose.yml             # app, workers, postgres, redis, rabbitmq
+```

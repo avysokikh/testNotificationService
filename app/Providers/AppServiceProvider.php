@@ -3,6 +3,9 @@
 namespace App\Providers;
 
 use App\Infrastructure\Console\RabbitMQConsumeCommand;
+use Dedoc\Scramble\Scramble;
+use Dedoc\Scramble\Support\Generator\InfoObject;
+use Dedoc\Scramble\Support\Generator\OpenApi;
 use Illuminate\Support\ServiceProvider;
 use VladimirYuldashev\LaravelQueueRabbitMQ\Console\ConsumeCommand;
 
@@ -26,6 +29,12 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        Scramble::configure()
+            ->withDocumentTransformers(function (OpenApi $openApi): void {
+                $openApi->info = new InfoObject(
+                    title: 'Notification Service API',
+                    version: '1.0.0',
+                );
+            });
     }
 }

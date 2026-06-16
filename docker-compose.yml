@@ -16,6 +16,7 @@ services:
     build:
       context: .
       dockerfile: docker/php/Dockerfile
+      target: app
     env_file:
       - .env
     volumes:
@@ -35,6 +36,7 @@ services:
     build:
       context: .
       dockerfile: docker/php/Dockerfile
+      target: app
     env_file:
       - .env
     command:
@@ -62,6 +64,7 @@ services:
     build:
       context: .
       dockerfile: docker/php/Dockerfile
+      target: app
     env_file:
       - .env
     command:
@@ -88,6 +91,7 @@ services:
     build:
       context: .
       dockerfile: docker/php/Dockerfile
+      target: app
     env_file:
       - .env
     command:
@@ -107,6 +111,62 @@ services:
       app:
         condition: service_started
     restart: unless-stopped
+    networks:
+      - notification
+
+  # Optional: not started by default. Run with:
+  #   docker compose --profile test run --rm test
+  test:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+      target: test
+    environment:
+      APP_ENV: testing
+      APP_KEY: ${APP_KEY}
+    volumes:
+      - ./:/var/www/html
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - notification
+
+  test-integration:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+      target: test
+    environment:
+      APP_ENV: testing
+      APP_KEY: ${APP_KEY}
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: ${DB_DATABASE:-notifications}
+      DB_USERNAME: ${DB_USERNAME:-laravel}
+      DB_PASSWORD: ${DB_PASSWORD:-secret}
+      QUEUE_CONNECTION: rabbitmq
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+      REDIS_HOST: redis
+      RUN_INTEGRATION_TESTS: "true"
+    volumes:
+      - ./:/var/www/html
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      app:
+        condition: service_started
+    command: ["php", "artisan", "test", "--configuration=phpunit.integration.xml"]
     networks:
       - notification
 

@@ -1,0 +1,604 @@
+{
+	"info": {
+		"_postman_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+		"name": "Notification Service API",
+		"description": "API for bulk SMS/Email notifications with RabbitMQ priority queues.\n\n## Base URL\n`{{baseUrl}}` (default: http://localhost:8080)\n\n## Channels\n- `sms`\n- `email`\n\n## Priorities\n- `critical` \u2014 transactional (OTP, urgent alerts); routed to `notification.critical` queue\n- `marketing` \u2014 bulk campaigns; routed to `notification.marketing` queue\n\n## Idempotency\nSend header `Idempotency-Key` on bulk requests to prevent duplicate batches.\n- First request: `202 Accepted`\n- Duplicate request (same key + body): `200 OK` with the same `batch_id`\n\n## Status lifecycle (per notification)\n`queued` \u2192 `sent` \u2192 `delivered` | `rejected`",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "Health",
+			"item": [
+				{
+					"name": "Health Check",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/health",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"health"
+							]
+						},
+						"description": "Returns service health status."
+					},
+					"response": [
+						{
+							"name": "200 OK",
+							"originalRequest": {
+								"method": "GET",
+								"header": [],
+								"url": {
+									"raw": "{{baseUrl}}/api/health",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"health"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"body": "{\n  \"status\": \"ok\"\n}"
+						}
+					]
+				}
+			],
+			"description": "Service health endpoints."
+		},
+		{
+			"name": "Notifications",
+			"item": [
+				{
+					"name": "Bulk Send \u2014 Critical SMS",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"channel\": \"sms\",\n  \"priority\": \"critical\",\n  \"message\": \"Your verification code: 123456\",\n  \"subscriber_ids\": [\n    \"{{subscriberId1}}\",\n    \"{{subscriberId2}}\"\n  ]\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/notifications/bulk",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"notifications",
+								"bulk"
+							]
+						},
+						"description": "Queue a critical SMS batch. Jobs are published to RabbitMQ exchange `notifications.exchange` with routing key `notification.critical`.\n\n**Response:** `202 Accepted` on first submission."
+					},
+					"response": [
+						{
+							"name": "202 Accepted",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"channel\": \"sms\",\n  \"priority\": \"critical\",\n  \"message\": \"Your verification code: 123456\",\n  \"subscriber_ids\": [\n    \"+79001234567\",\n    \"+79007654321\"\n  ]\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/notifications/bulk",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"notifications",
+										"bulk"
+									]
+								}
+							},
+							"status": "Accepted",
+							"code": 202,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"body": "{\n  \"data\": {\n    \"batch_id\": \"9b3c8f2a-1d4e-4f6a-8b2c-3d4e5f6a7b8c\",\n    \"channel\": \"sms\",\n    \"priority\": \"critical\",\n    \"message\": \"Your verification code: 123456\",\n    \"total_count\": 2,\n    \"status\": \"queued\",\n    \"created_at\": \"2026-06-13T12:00:00+00:00\"\n  }\n}"
+						}
+					]
+				},
+				{
+					"name": "Bulk Send \u2014 Marketing Email",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"channel\": \"email\",\n  \"priority\": \"marketing\",\n  \"message\": \"Summer sale \u2014 30% off all plans this weekend!\",\n  \"subscriber_ids\": [\n    \"{{subscriberEmail1}}\",\n    \"{{subscriberEmail2}}\",\n    \"{{subscriberEmail3}}\"\n  ]\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/notifications/bulk",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"notifications",
+								"bulk"
+							]
+						},
+						"description": "Queue a marketing email batch. Routed to `notification.marketing` queue with lower consumer priority."
+					},
+					"response": [
+						{
+							"name": "202 Accepted",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"channel\": \"email\",\n  \"priority\": \"marketing\",\n  \"message\": \"Summer sale \u2014 30% off all plans this weekend!\",\n  \"subscriber_ids\": [\n    \"alice@example.com\",\n    \"bob@example.com\",\n    \"carol@example.com\"\n  ]\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/notifications/bulk",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"notifications",
+										"bulk"
+									]
+								}
+							},
+							"status": "Accepted",
+							"code": 202,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"body": "{\n  \"data\": {\n    \"batch_id\": \"c4d5e6f7-8a9b-4c5d-9e0f-1a2b3c4d5e6f\",\n    \"channel\": \"email\",\n    \"priority\": \"marketing\",\n    \"message\": \"Summer sale \u2014 30% off all plans this weekend!\",\n    \"total_count\": 3,\n    \"status\": \"queued\",\n    \"created_at\": \"2026-06-13T12:05:00+00:00\"\n  }\n}"
+						}
+					]
+				},
+				{
+					"name": "Bulk Send \u2014 With Idempotency Key",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Idempotency-Key",
+								"value": "{{idempotencyKey}}",
+								"description": "Unique key per logical operation. Re-sending with the same key returns the original batch."
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"channel\": \"sms\",\n  \"priority\": \"critical\",\n  \"message\": \"Your verification code: 123456\",\n  \"subscriber_ids\": [\n    \"{{subscriberId1}}\"\n  ]\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/notifications/bulk",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"notifications",
+								"bulk"
+							]
+						},
+						"description": "Submit with `Idempotency-Key` header.\n\n- **First call:** `202 Accepted`, creates batch\n- **Retry with same key:** `200 OK`, returns existing `batch_id` without creating duplicates"
+					},
+					"response": [
+						{
+							"name": "202 Accepted (first request)",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Idempotency-Key",
+										"value": "bulk-req-001"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"channel\": \"sms\",\n  \"priority\": \"critical\",\n  \"message\": \"Your verification code: 123456\",\n  \"subscriber_ids\": [\n    \"+79001234567\"\n  ]\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/notifications/bulk",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"notifications",
+										"bulk"
+									]
+								}
+							},
+							"status": "Accepted",
+							"code": 202,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"body": "{\n  \"data\": {\n    \"batch_id\": \"f1e2d3c4-b5a6-9788-7766-554433221100\",\n    \"channel\": \"sms\",\n    \"priority\": \"critical\",\n    \"message\": \"Your verification code: 123456\",\n    \"total_count\": 1,\n    \"status\": \"queued\",\n    \"created_at\": \"2026-06-13T12:10:00+00:00\"\n  }\n}"
+						},
+						{
+							"name": "200 OK (duplicate idempotency key)",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Idempotency-Key",
+										"value": "bulk-req-001"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"channel\": \"sms\",\n  \"priority\": \"critical\",\n  \"message\": \"Your verification code: 123456\",\n  \"subscriber_ids\": [\n    \"+79001234567\"\n  ]\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/notifications/bulk",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"notifications",
+										"bulk"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"body": "{\n  \"data\": {\n    \"batch_id\": \"f1e2d3c4-b5a6-9788-7766-554433221100\",\n    \"channel\": \"sms\",\n    \"priority\": \"critical\",\n    \"message\": \"Your verification code: 123456\",\n    \"total_count\": 1,\n    \"status\": \"queued\",\n    \"created_at\": \"2026-06-13T12:10:00+00:00\"\n  }\n}"
+						}
+					]
+				},
+				{
+					"name": "Bulk Send \u2014 Validation Error",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"channel\": \"push\",\n  \"priority\": \"urgent\",\n  \"message\": \"\",\n  \"subscriber_ids\": []\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/notifications/bulk",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"notifications",
+								"bulk"
+							]
+						},
+						"description": "Example of invalid payload for testing validation (`422 Unprocessable Entity`).\n\nValid values:\n- `channel`: `sms`, `email`\n- `priority`: `critical`, `marketing`\n- `subscriber_ids`: non-empty array of phone numbers (sms) or email addresses (email), distinct"
+					},
+					"response": [
+						{
+							"name": "422 Unprocessable Entity",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"channel\": \"push\",\n  \"priority\": \"urgent\",\n  \"message\": \"\",\n  \"subscriber_ids\": []\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/notifications/bulk",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"notifications",
+										"bulk"
+									]
+								}
+							},
+							"status": "Unprocessable Entity",
+							"code": 422,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"body": "{\n  \"message\": \"The channel field is invalid. (and 3 more errors)\",\n  \"errors\": {\n    \"channel\": [\n      \"The selected channel is invalid.\"\n    ],\n    \"priority\": [\n      \"The selected priority is invalid.\"\n    ],\n    \"message\": [\n      \"The message field is required.\"\n    ],\n    \"subscriber_ids\": [\n      \"The subscriber ids field is required.\"\n    ]\n  }\n}"
+						}
+					]
+				}
+			],
+			"description": "Bulk notification endpoints."
+		},
+		{
+			"name": "Subscribers",
+			"item": [
+				{
+					"name": "Notification History",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/subscribers/{{subscriberId1}}/notifications?per_page=20",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"subscribers",
+								"{{subscriberId1}}",
+								"notifications"
+							],
+							"query": [
+								{
+									"key": "status",
+									"value": "delivered",
+									"disabled": true
+								},
+								{
+									"key": "per_page",
+									"value": "20"
+								}
+							]
+						},
+						"description": "Returns all notifications for a subscriber with current status and status_history. Optional filters: status (queued|sent|delivered|rejected), per_page, page."
+					}
+				}
+			],
+			"description": "Subscriber notification history."
+		},
+		{
+			"name": "Webhooks",
+			"item": [
+				{
+					"name": "Provider Delivery Report \u2014 Delivered",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Webhook-Token",
+								"value": "{{webhookToken}}",
+								"disabled": true
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"provider_message_id\": \"email-replace-with-real-id\",\n  \"status\": \"delivered\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/webhooks/provider",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"webhooks",
+								"provider"
+							]
+						},
+						"description": "Mock provider callback. Use provider_message_id from a sent email notification. Set X-Webhook-Token if WEBHOOK_TOKEN is configured."
+					}
+				},
+				{
+					"name": "Provider Delivery Report \u2014 Rejected",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"provider_message_id\": \"email-replace-with-real-id\",\n  \"status\": \"rejected\",\n  \"error\": \"Mailbox does not exist\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/webhooks/provider",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"webhooks",
+								"provider"
+							]
+						},
+						"description": "Report permanent delivery failure from provider."
+					}
+				}
+			],
+			"description": "Provider webhook callbacks for async delivery reports."
+		}
+	],
+	"variable": [
+		{
+			"key": "baseUrl",
+			"value": "http://localhost:8080",
+			"type": "string"
+		},
+		{
+			"key": "idempotencyKey",
+			"value": "bulk-req-001",
+			"type": "string"
+		},
+		{
+			"key": "subscriberId1",
+			"value": "+79001234567",
+			"type": "string"
+		},
+		{
+			"key": "subscriberId2",
+			"value": "+79007654321",
+			"type": "string"
+		},
+		{
+			"key": "subscriberId3",
+			"value": "carol@example.com",
+			"type": "string"
+		},
+		{
+			"key": "webhookToken",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "subscriberEmail1",
+			"value": "alice@example.com",
+			"type": "string"
+		},
+		{
+			"key": "subscriberEmail2",
+			"value": "bob@example.com",
+			"type": "string"
+		},
+		{
+			"key": "subscriberEmail3",
+			"value": "carol@example.com",
+			"type": "string"
+		}
+	]
+}
