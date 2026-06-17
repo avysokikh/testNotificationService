@@ -41,7 +41,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          extensions: bcmath, intl, pcntl, pdo_pgsql, redis, sockets
+          extensions: bcmath, gmp, intl, pcntl, pdo_pgsql, redis, sockets
           coverage: none
 
       - name: Get composer cache directory
@@ -113,7 +113,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          extensions: bcmath, intl, pcntl, pdo_pgsql, redis, sockets
+          extensions: bcmath, gmp, intl, pcntl, pdo_pgsql, redis, sockets
           coverage: none
 
       - name: Install dependencies
@@ -124,6 +124,7 @@ jobs:
           cp .env.example .env
           php artisan key:generate
           php artisan rabbitmq:setup-topology
+          php artisan tinker --execute="app(\App\Services\RabbitMQ\TopologySetup::class)->purgeQueues();"
 
       - name: Run migrations
         run: php artisan migrate --force

@@ -49,6 +49,29 @@ class TopologySetup
         }
     }
 
+    public function purgeQueues(): void
+    {
+        $topology = config('rabbitmq-topology');
+        $hosts = config('queue.connections.rabbitmq.hosts.0');
+
+        $connection = new \PhpAmqpLib\Connection\AMQPStreamConnection(
+            (string) $hosts['host'],
+            (int) $hosts['port'],
+            (string) $hosts['user'],
+            (string) $hosts['password'],
+            (string) $hosts['vhost'],
+        );
+
+        $channel = $connection->channel();
+
+        foreach (['critical', 'marketing', 'failed'] as $type) {
+            $channel->queue_purge($topology['queues'][$type]['name']);
+        }
+
+        $channel->close();
+        $connection->close();
+    }
+
     private function declareExchange(RabbitMQQueue $queue, string $name, string $type): void
     {
         if ($queue->isExchangeExists($name)) {

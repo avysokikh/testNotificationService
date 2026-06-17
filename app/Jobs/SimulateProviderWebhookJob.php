@@ -17,21 +17,15 @@ class SimulateProviderWebhookJob implements ShouldQueue
 
     public function handle(ProviderWebhookService $webhook): void
     {
-        $notification = Notification::query()
-            ->with('batch')
-            ->find($this->notificationId);
+        $notification = Notification::query()->find($this->notificationId);
 
         if ($notification === null || $notification->provider_message_id === null) {
             return;
         }
 
-        $message = $notification->batch?->message ?? '';
-        $rejected = str_contains($message, '[WEBHOOK_REJECT]');
-
         $webhook->process(new ProviderWebhookData(
             providerMessageId: $notification->provider_message_id,
-            status: $rejected ? ProviderWebhookStatus::Rejected : ProviderWebhookStatus::Delivered,
-            error: $rejected ? 'Delivery failed (mock provider webhook).' : null,
+            status: ProviderWebhookStatus::Delivered,
         ));
     }
 }

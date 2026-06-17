@@ -4,6 +4,7 @@ RUN apk add --no-cache \
     bash \
     curl \
     git \
+    gmp-dev \
     icu-dev \
     libpq-dev \
     linux-headers \
@@ -14,6 +15,7 @@ RUN apk add --no-cache \
     && docker-php-ext-configure intl \
     && docker-php-ext-install -j$(nproc) \
         bcmath \
+        gmp \
         intl \
         opcache \
         pcntl \
@@ -44,9 +46,7 @@ RUN composer install --no-dev --optimize-autoloader --no-interaction \
 ENTRYPOINT ["entrypoint.sh"]
 CMD ["php-fpm", "-F"]
 
-FROM base AS test
-
-COPY . .
+FROM app AS test
 
 RUN composer install --no-interaction --prefer-dist
 

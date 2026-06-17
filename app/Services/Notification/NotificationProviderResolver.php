@@ -4,15 +4,13 @@ namespace App\Services\Notification;
 
 use App\Contracts\Notification\NotificationProvider;
 use App\Enums\NotificationChannel;
-use App\Services\Notification\Providers\MockEmailProvider;
-use App\Services\Notification\Providers\MockSmsProvider;
 use InvalidArgumentException;
 
 class NotificationProviderResolver
 {
     public function __construct(
-        private readonly MockSmsProvider $smsProvider,
-        private readonly MockEmailProvider $emailProvider,
+        private readonly NotificationProvider $smsProvider,
+        private readonly NotificationProvider $emailProvider,
     ) {}
 
     public function resolve(NotificationChannel $channel): NotificationProvider

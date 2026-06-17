@@ -10,6 +10,8 @@
 /.idea
 /.nova
 /.phpunit.cache
+/.pest
+/.autoscale
 /.vscode
 /.zed
 /auth.json

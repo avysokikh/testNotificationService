@@ -106,7 +106,7 @@ class NotificationSender
 
     private function scheduleProviderWebhook(Notification $notification): void
     {
-        $delay = (int) config('notifications.mock.email_webhook_delay_seconds', 2);
+        $delay = (int) config('notifications.providers.sendgrid.webhook_delay_seconds', 2);
 
         SimulateProviderWebhookJob::dispatch($notification->id)
             ->delay(now()->addSeconds($delay));

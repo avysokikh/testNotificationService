@@ -1,16 +1,8 @@
 <?php
 
-namespace Tests\Feature;
+test('health endpoint returns ok', function () {
+    $response = $this->getJson('/api/health');
 
-use Tests\TestCase;
-
-class ExampleTest extends TestCase
-{
-    public function test_health_endpoint_returns_ok(): void
-    {
-        $response = $this->getJson('/api/health');
-
-        $response->assertOk()
-            ->assertJson(['status' => 'ok']);
-    }
-}
+    $response->assertOk()
+        ->assertJson(['status' => 'ok']);
+});

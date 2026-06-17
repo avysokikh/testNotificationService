@@ -1,7 +1,5 @@
 <?php
 
-namespace Tests\Feature\Integration;
-
 use App\Enums\NotificationChannel;
 use App\Enums\NotificationPriority;
 use App\Enums\NotificationStatus;
@@ -9,205 +7,209 @@ use App\Enums\QueueName;
 use App\Models\Notification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use Tests\Concerns\MocksNotificationProviders;
 use Tests\Integration\InteractsWithRabbitMq;
-use Tests\TestCase;
 
-class NotificationReliabilityIntegrationTest extends TestCase
-{
-    use InteractsWithRabbitMq;
-    use RefreshDatabase;
+uses(
+    InteractsWithRabbitMq::class,
+    MocksNotificationProviders::class,
+    RefreshDatabase::class,
+);
 
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        if (! $this->integrationServicesAvailable()) {
-            $this->markTestSkipped('Integration services (PostgreSQL, RabbitMQ) are not available.');
-        }
-
-        $this->setUpRabbitMqTopology();
+beforeEach(function () {
+    if (! integrationServicesAvailable()) {
+        $this->markTestSkipped('Integration services (PostgreSQL, RabbitMQ) are not available.');
     }
 
-    public function test_critical_queue_is_processed_while_marketing_remains_queued(): void
-    {
-        config(['notifications.mock.sms_immediate_delivery' => true]);
+    $this->setUpRabbitMqTopology();
+});
 
-        $marketingSubscriberIds = collect(range(1, 5))
-            ->map(fn (int $i) => '+7900123450'.$i)
-            ->all();
+test('critical queue is processed while marketing remains queued', function () {
+    $this->mockTwilioSuccess(deliveredImmediately: true);
 
-        $criticalSubscriberId = '+79009999999';
+    $marketingSubscriberIds = collect(range(1, 5))
+        ->map(fn (int $i) => '+7900123450'.$i)
+        ->all();
 
-        $this->postJson('/api/v1/notifications/bulk', [
-            'channel' => NotificationChannel::Sms->value,
-            'priority' => NotificationPriority::Marketing->value,
-            'message' => 'Marketing backlog',
-            'subscriber_ids' => $marketingSubscriberIds,
-        ])->assertAccepted();
+    $criticalSubscriberId = '+79009999999';
 
-        $this->postJson('/api/v1/notifications/bulk', [
-            'channel' => NotificationChannel::Sms->value,
-            'priority' => NotificationPriority::Critical->value,
-            'message' => 'Urgent OTP',
-            'subscriber_ids' => [$criticalSubscriberId],
-        ])->assertAccepted();
+    $this->postJson('/api/v1/notifications/bulk', [
+        'channel' => NotificationChannel::Sms->value,
+        'priority' => NotificationPriority::Marketing->value,
+        'message' => 'Marketing backlog',
+        'subscriber_ids' => $marketingSubscriberIds,
+    ])->assertAccepted();
 
-        $this->consumeOneJob(QueueName::Critical->value);
+    $this->postJson('/api/v1/notifications/bulk', [
+        'channel' => NotificationChannel::Sms->value,
+        'priority' => NotificationPriority::Critical->value,
+        'message' => 'Urgent OTP',
+        'subscriber_ids' => [$criticalSubscriberId],
+    ])->assertAccepted();
 
-        $critical = Notification::query()
-            ->where('subscriber_id', $criticalSubscriberId)
-            ->first();
+    $critical = Notification::query()
+        ->where('subscriber_id', $criticalSubscriberId)
+        ->first();
 
-        $this->assertNotNull($critical);
-        $this->assertSame(NotificationStatus::Delivered, $critical->status);
+    expect($critical)->not->toBeNull();
 
-        $this->assertSame(
-            5,
-            Notification::query()
-                ->whereIn('subscriber_id', $marketingSubscriberIds)
-                ->where('status', NotificationStatus::Queued)
-                ->count(),
-        );
+    $this->consumeNotificationJob($critical, QueueName::Critical->value);
 
-        $this->consumeOneJob(QueueName::Marketing->value);
+    $critical->refresh();
 
-        $this->assertSame(
-            1,
-            Notification::query()
-                ->whereIn('subscriber_id', $marketingSubscriberIds)
-                ->where('status', NotificationStatus::Delivered)
-                ->count(),
-        );
-    }
+    expect($critical->status)->toBe(NotificationStatus::Delivered);
 
-    public function test_transient_failure_retries_through_rabbitmq_then_succeeds(): void
-    {
-        config(['notifications.mock.sms_immediate_delivery' => true]);
+    expect(Notification::query()
+        ->whereIn('subscriber_id', $marketingSubscriberIds)
+        ->where('status', NotificationStatus::Queued)
+        ->count())->toBe(5);
 
-        $subscriberId = '+79001234567';
-        $message = 'Retry [TRANSIENT_FAIL_ONCE] code';
+    $marketingNotification = Notification::query()
+        ->whereIn('subscriber_id', $marketingSubscriberIds)
+        ->orderBy('created_at')
+        ->first();
 
-        $this->postJson('/api/v1/notifications/bulk', [
-            'channel' => NotificationChannel::Sms->value,
-            'priority' => NotificationPriority::Critical->value,
-            'message' => $message,
-            'subscriber_ids' => [$subscriberId],
-        ])->assertAccepted();
+    expect($marketingNotification)->not->toBeNull();
 
-        $this->consumeOneJob(QueueName::Critical->value);
+    $this->consumeNotificationJob($marketingNotification, QueueName::Marketing->value);
 
-        $notification = Notification::query()
-            ->where('subscriber_id', $subscriberId)
-            ->first();
+    expect(Notification::query()
+        ->whereIn('subscriber_id', $marketingSubscriberIds)
+        ->where('status', NotificationStatus::Delivered)
+        ->count())->toBe(1);
+});
 
-        $this->assertNotNull($notification);
-        $this->assertSame(NotificationStatus::Queued, $notification->status);
-        $this->assertSame(1, $notification->attempts);
-        $this->assertNotNull($notification->last_error);
+test('transient failure retries through rabbitmq then succeeds', function () {
+    $this->mockTwilioTransientFailOnce();
 
-        $this->consumeOneJob(QueueName::Critical->value);
+    $subscriberId = '+79001234567';
 
-        $notification->refresh();
+    $this->postJson('/api/v1/notifications/bulk', [
+        'channel' => NotificationChannel::Sms->value,
+        'priority' => NotificationPriority::Critical->value,
+        'message' => 'Retry code',
+        'subscriber_ids' => [$subscriberId],
+    ])->assertAccepted();
 
-        $this->assertSame(NotificationStatus::Delivered, $notification->status);
-        $this->assertSame(2, $notification->attempts);
-        $this->assertNull($notification->last_error);
-    }
+    $notification = Notification::query()
+        ->where('subscriber_id', $subscriberId)
+        ->first();
 
-    public function test_permanent_failure_marks_notification_rejected_via_consumer(): void
-    {
-        $subscriberId = '+79007654321';
+    expect($notification)->not->toBeNull();
 
-        $this->postJson('/api/v1/notifications/bulk', [
-            'channel' => NotificationChannel::Sms->value,
-            'priority' => NotificationPriority::Critical->value,
-            'message' => 'Invalid [PERMANENT_FAIL] number',
-            'subscriber_ids' => [$subscriberId],
-        ])->assertAccepted();
+    $this->consumeNotificationJob($notification, QueueName::Critical->value);
 
-        $this->consumeOneJob(QueueName::Critical->value);
+    $notification->refresh();
 
-        $notification = Notification::query()
-            ->where('subscriber_id', $subscriberId)
-            ->first();
+    expect($notification->status)->toBe(NotificationStatus::Queued);
+    expect($notification->attempts)->toBe(1);
+    expect($notification->last_error)->not->toBeNull();
 
-        $this->assertNotNull($notification);
-        $this->assertSame(NotificationStatus::Rejected, $notification->status);
-        $this->assertSame(1, $notification->attempts);
-        $this->assertNotNull($notification->rejected_at);
-        $this->assertStringContainsString('rejected', strtolower((string) $notification->last_error));
-    }
+    $this->consumeUntilStatus($notification, QueueName::Critical->value, NotificationStatus::Delivered);
 
-    public function test_email_webhook_reject_marks_notification_rejected_end_to_end(): void
-    {
-        $subscriberId = 'bounce@example.com';
+    $notification->refresh();
 
-        $this->postJson('/api/v1/notifications/bulk', [
-            'channel' => NotificationChannel::Email->value,
-            'priority' => NotificationPriority::Marketing->value,
-            'message' => 'Bounce [WEBHOOK_REJECT]',
-            'subscriber_ids' => [$subscriberId],
-        ])->assertAccepted();
+    expect($notification->status)->toBe(NotificationStatus::Delivered);
+    expect($notification->attempts)->toBe(2);
+    expect($notification->last_error)->toBeNull();
+});
 
-        $this->consumeOneJob(QueueName::Marketing->value);
+test('permanent failure marks notification rejected via consumer', function () {
+    $this->mockTwilioPermanentFail();
 
-        $notification = Notification::query()
-            ->where('subscriber_id', $subscriberId)
-            ->first();
+    $subscriberId = '+79007654321';
 
-        $this->assertNotNull($notification);
-        $this->assertSame(NotificationStatus::Sent, $notification->status);
+    $this->postJson('/api/v1/notifications/bulk', [
+        'channel' => NotificationChannel::Sms->value,
+        'priority' => NotificationPriority::Critical->value,
+        'message' => 'Invalid number',
+        'subscriber_ids' => [$subscriberId],
+    ])->assertAccepted();
 
-        $this->postJson('/api/v1/webhooks/provider', [
-            'provider_message_id' => $notification->provider_message_id,
-            'status' => 'rejected',
-            'error' => 'Mailbox does not exist',
-        ])->assertOk();
+    $notification = Notification::query()
+        ->where('subscriber_id', $subscriberId)
+        ->first();
 
-        $notification->refresh();
+    expect($notification)->not->toBeNull();
 
-        $this->assertSame(NotificationStatus::Rejected, $notification->status);
-        $this->assertSame('Mailbox does not exist', $notification->last_error);
-    }
+    $this->consumeNotificationJob($notification, QueueName::Critical->value);
 
-    public function test_idempotency_does_not_enqueue_duplicate_rabbitmq_jobs(): void
-    {
-        config(['notifications.mock.sms_immediate_delivery' => true]);
+    $notification->refresh();
+    expect($notification->status)->toBe(NotificationStatus::Rejected);
+    expect($notification->attempts)->toBe(1);
+    expect($notification->rejected_at)->not->toBeNull();
+    expect(strtolower((string) $notification->last_error))->toContain('unable to create record');
+});
 
-        $subscriberId = '+79001111111';
-        $payload = [
-            'channel' => NotificationChannel::Sms->value,
-            'priority' => NotificationPriority::Critical->value,
-            'message' => 'Idempotent RabbitMQ',
-            'subscriber_ids' => [$subscriberId],
-        ];
-        $idempotencyKey = 'integration-rabbitmq-'.Str::uuid()->toString();
+test('email webhook reject marks notification rejected end to end', function () {
+    $this->mockSendGridSuccess();
 
-        $this->postJson('/api/v1/notifications/bulk', $payload, [
-            'Idempotency-Key' => $idempotencyKey,
-        ])->assertAccepted();
+    $subscriberId = 'bounce@example.com';
 
-        $this->postJson('/api/v1/notifications/bulk', $payload, [
-            'Idempotency-Key' => $idempotencyKey,
-        ])->assertOk();
+    $this->postJson('/api/v1/notifications/bulk', [
+        'channel' => NotificationChannel::Email->value,
+        'priority' => NotificationPriority::Marketing->value,
+        'message' => 'Bounce',
+        'subscriber_ids' => [$subscriberId],
+    ])->assertAccepted();
 
-        $this->assertDatabaseCount('notification_batches', 1);
-        $this->assertDatabaseCount('notifications', 1);
+    $notification = Notification::query()
+        ->where('subscriber_id', $subscriberId)
+        ->first();
 
-        $this->consumeOneJob(QueueName::Critical->value);
+    expect($notification)->not->toBeNull();
 
-        $notification = Notification::query()
-            ->where('subscriber_id', $subscriberId)
-            ->first();
+    $this->consumeNotificationJob($notification, QueueName::Marketing->value);
 
-        $this->assertNotNull($notification);
-        $this->assertSame(NotificationStatus::Delivered, $notification->status);
-        $this->assertSame(1, Notification::query()->count());
-    }
+    $notification->refresh();
 
-    private function integrationServicesAvailable(): bool
-    {
-        return env('RUN_INTEGRATION_TESTS', false) === true
-            || env('RUN_INTEGRATION_TESTS', false) === 'true';
-    }
-}
+    expect($notification->status)->toBe(NotificationStatus::Sent);
+
+    $this->postJson('/api/v1/webhooks/provider', [
+        'provider_message_id' => $notification->provider_message_id,
+        'status' => 'rejected',
+        'error' => 'Mailbox does not exist',
+    ])->assertOk();
+
+    $notification->refresh();
+
+    expect($notification->status)->toBe(NotificationStatus::Rejected);
+    expect($notification->last_error)->toBe('Mailbox does not exist');
+});
+
+test('idempotency does not enqueue duplicate rabbitmq jobs', function () {
+    $this->mockTwilioSuccess(deliveredImmediately: true);
+
+    $subscriberId = '+79001111111';
+    $payload = [
+        'channel' => NotificationChannel::Sms->value,
+        'priority' => NotificationPriority::Critical->value,
+        'message' => 'Idempotent RabbitMQ',
+        'subscriber_ids' => [$subscriberId],
+    ];
+    $idempotencyKey = 'integration-rabbitmq-'.Str::uuid()->toString();
+
+    $this->postJson('/api/v1/notifications/bulk', $payload, [
+        'Idempotency-Key' => $idempotencyKey,
+    ])->assertAccepted();
+
+    $this->postJson('/api/v1/notifications/bulk', $payload, [
+        'Idempotency-Key' => $idempotencyKey,
+    ])->assertOk();
+
+    $this->assertDatabaseCount('notification_batches', 1);
+    $this->assertDatabaseCount('notifications', 1);
+
+    $notification = Notification::query()
+        ->where('subscriber_id', $subscriberId)
+        ->first();
+
+    expect($notification)->not->toBeNull();
+
+    $this->consumeNotificationJob($notification, QueueName::Critical->value);
+
+    $notification->refresh();
+
+    expect($notification->status)->toBe(NotificationStatus::Delivered);
+    expect(Notification::query()->count())->toBe(1);
+});

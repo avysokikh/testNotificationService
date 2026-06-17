@@ -40,6 +40,9 @@ class NotificationFactory extends Factory
             'batch_id' => $batch->id,
             'channel' => $batch->channel,
             'priority' => $batch->priority,
+            'subscriber_id' => $batch->channel === NotificationChannel::Email
+                ? fake()->safeEmail()
+                : '+'.fake()->numerify('79#########'),
         ]);
     }
 

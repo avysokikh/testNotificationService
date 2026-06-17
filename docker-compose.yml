@@ -40,17 +40,17 @@ services:
     env_file:
       - .env
     command:
-      - php
-      - artisan
-      - rabbitmq:consume
-      - rabbitmq
-      - --name=critical
-      - --queue=notification.critical
-      - --prefetch-count=1
-      - --max-priority=10
-      - --tries=5
-      - --timeout=90
-      - --sleep=1
+      - sh
+      - -c
+      - >-
+        exec php artisan rabbitmq:consume rabbitmq
+        --name=critical-$$(hostname)
+        --queue=notification.critical
+        --prefetch-count=1
+        --max-priority=10
+        --tries=5
+        --timeout=90
+        --sleep=1
     volumes:
       - ./:/var/www/html
     depends_on:

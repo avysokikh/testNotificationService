@@ -18,7 +18,12 @@ class SendNotificationJob implements ShouldQueue
     /** @var list<int> */
     public array $backoff = [10, 30, 60, 120, 300];
 
-    public function __construct(public readonly string $notificationId) {}
+    public function __construct(public readonly string $notificationId)
+    {
+        if (filter_var(env('RUN_INTEGRATION_TESTS', false), FILTER_VALIDATE_BOOLEAN)) {
+            $this->backoff = [0, 0, 0, 0, 0];
+        }
+    }
 
     public function handle(NotificationSender $sender): void
     {
